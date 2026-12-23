@@ -121,7 +121,8 @@ class Desktop(QMainWindow):
                           live={"自动主线":story.log.toPlainText(),
                                 "冠军预言家":self.features["champion-prophet"].log.toPlainText()},
                           options={"background":story.background.isChecked(), "refill":story.item.isChecked(),
-                                   "adapt":story.adapt.isChecked(), "running":story.busy})
+                                   "adapt":story.adapt.isChecked(), "running":story.busy,
+                                   "same_retries":story.retry_count.value() if story.same.isChecked() else 0})
         except (ValueError, OSError) as error:
             QMessageBox.warning(self, "导出失败", str(error))
             return

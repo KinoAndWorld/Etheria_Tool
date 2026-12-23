@@ -343,7 +343,7 @@ class Run:
                         plan = campaign.recommend()
                         if plan:
                             campaign.stage = None  # Require fresh detail verification after returning.
-                            self.report(f"准备换阵 · {plan}")
+                            self.report(plan if campaign.same_retries else f"准备换阵 · {plan}")
                             self.frame = device.read()
                             fresh = Screen(matcher,self.frame)
                             if not all(fresh.locate(mark) for mark in DEFEAT_MARKS):
@@ -360,6 +360,9 @@ class Run:
                             continue
                         if campaign.adapt:
                             self.report("没有可继续尝试的阵容，保留战败现场")
+                        elif campaign.same_retries:
+                            self.report(f"原阵容已重试 {campaign.same_retries} 次，保留战败现场"
+                                        if campaign.stage else "无法确认原阵容，停止重试")
                     self.report(f"{message}，本次已通关 {flow.wins} 关，助手停止")
                     return
             if result:
@@ -386,11 +389,11 @@ class Run:
                         raise InterruptedError("重试途中进入了其他页面，停止操作")
                     if step.name == DETAIL:
                         campaign.detail(campaign.reader.stage(self.frame,screen))
-                        if not campaign.stage and campaign.adapt:
+                        if not campaign.stage and campaign.retry_enabled:
                             raise InterruptedError("无法核实关卡和场次，未进入编队")
                         self.report(f"{campaign.mode}主线 · {campaign.stage or '关卡未识别，本场不自动换阵'}")
                     elif step.name == FIGHT:
-                        if not campaign.stage and (campaign.adapt or flow.actions == 1):
+                        if not campaign.stage and (campaign.retry_enabled or flow.actions == 1):
                             raise InterruptedError(
                                 "编队页没有关卡编号，未按 F 出战。请返回显示关卡编号和「前往挑战」的详情页再启动。"
                             )
@@ -399,13 +402,13 @@ class Run:
                         team=campaign.reader.team(self.frame)
                         from .formation import Formation
                         changer=Formation(device,matcher,campaign.reader,self,background)
-                        if not team and campaign.adapt and campaign.stage:
+                        if not team and campaign.retry_enabled and campaign.stage:
                             self.report("上阵角色分散在不同位置，正在核对角色栏")
                             team=changer.scan(set(),4,selected=True)
                         resumed=campaign.resume(team)
                         if resumed:
                             self.report(f"上次本关战败，准备换阵 · {resumed}")
-                        if campaign.target:
+                        if campaign.target and campaign.adapt:
                             team=changer.apply(campaign.target[1],team)
                             self.report(f"换阵核验 · {'、'.join(team)}")
                         self.frame=device.read()
@@ -467,9 +470,13 @@ def main():
     parser.add_argument("--video", type=Path)
     parser.add_argument("--limit", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--allow-item", action="store_true")
-    parser.add_argument("--adapt", action="store_true")
+    retry = parser.add_mutually_exclusive_group()
+    retry.add_argument("--adapt", action="store_true")
+    retry.add_argument("--same-retries", type=int, default=0, metavar="N")
     parser.add_argument("--background", action="store_true")
     args = parser.parse_args()
+    if not 0 <= args.same_retries <= 99:
+        parser.error("原阵容重试次数超出范围")
     if args.folder is None:
         if args.mode != "navigate":
             parser.error("请指定运行记录目录")
@@ -483,7 +490,8 @@ def main():
         if args.mode=="run":
             from .campaign import Campaign, Reader
             from .campaign_db import CampaignDB
-            run.campaign=Campaign(CampaignDB(),run.folder,Reader(),adapt=args.adapt)
+            run.campaign=Campaign(CampaignDB(),run.folder,Reader(),adapt=args.adapt,
+                                  same_retries=args.same_retries)
         if args.mode == "review":
             run.review(args.video)
         else:

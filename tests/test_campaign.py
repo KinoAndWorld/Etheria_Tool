@@ -31,6 +31,39 @@ class CampaignTests(TestCase):
         self.db = CampaignDB(self.folder / "test.sqlite3")
         self.cam = Campaign(self.db, self.folder, Reader(), True)
 
+    def test_same_team_budget_and_stage_checks(self):
+        with self.assertRaises(ValueError):
+            Campaign(self.db, self.folder, Reader(), adapt=True, same_retries=3)
+        cam = Campaign(self.db, self.folder, Reader(), same_retries=3)
+        self.db.add(STAGE, NEW)
+        cam.detail(STAGE)
+        for index in range(1, 5):
+            cam.begin(index, OLD)
+            cam.finish(False, "loss.png")
+            plan = cam.recommend()
+            if index == 4:
+                self.assertIsNone(plan)
+                self.assertIsNone(cam.target)
+                break
+            self.assertIn(f"{index}/3", plan)
+            self.assertEqual(cam.target, (STAGE, OLD))
+            self.assertRaises(InterruptedError, cam.difficulty, True)
+            self.assertRaises(InterruptedError, cam.detail, "14-5-06")
+            self.assertRaises(InterruptedError, cam.begin, 99, NEW)
+        self.assertEqual(len(self.db.query("SELECT * FROM attempts")), 4)
+
+    def test_same_team_next_stage_has_own_budget(self):
+        cam = Campaign(self.db, self.folder, Reader(), same_retries=1)
+        cam.detail(STAGE)
+        cam.begin(1, OLD)
+        cam.finish(False, "loss.png")
+        self.assertIn("1/1", cam.recommend())
+        cam.begin(2, OLD)
+        cam.finish(True, "win.png", continue_stage=True)
+        cam.begin(3, OLD)
+        cam.finish(False, "loss.png")
+        self.assertIn("14-5-06 · 原阵容重试 1/1", cam.recommend())
+
     @skipUnless(LOBBY_FRAME.exists(), "需要第十四章大厅截图")
     def test_lobby_card(self):
         from etheria_tool.automation.flow import Flow
@@ -341,3 +374,14 @@ class CampaignTests(TestCase):
             self.assertEqual(
                 len(self.db.query("SELECT * FROM attempts WHERE result='loss'")), 2
             )
+            swap.reset_mock()
+            same = Campaign(self.db, self.folder / "same", r, same_retries=1)
+            same.folder.mkdir()
+            live.return_value.read.side_effect = [
+                detail, detail, full, full, full, loss, loss,
+                returned, returned, full, full, full, loss,
+            ]
+            Run(same.folder, campaign=same).live(False, background=True)
+            swap.assert_not_called()
+            losses = self.db.query("SELECT team FROM attempts WHERE run='same' AND result='loss'")
+            self.assertEqual([row["team"] for row in losses], [team_key(OLD)] * 2)

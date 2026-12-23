@@ -19,6 +19,11 @@ app=QApplication([])
 configure_application(app)
 window=Desktop(FEATURES)
 assert window.pages.currentWidget() is window.features["story"]
+story = window.features["story"]
+if not any(story.settings.contains("story/" + key) for key in ("same", "adapt", "retryCount", "refillRepeat")):
+    assert story.same.isChecked() and not story.adapt.isChecked()
+    assert story.retry_count.value() == 3 and not story.item.isChecked()
+    print("Default settings OK", flush=True)
 assert window.export_logs.text() == "导出日志"
 window.show()
 app.processEvents()

@@ -95,7 +95,10 @@ class Reader:
 
 
 class Campaign:
-    def __init__(self, db, folder, reader, adapt=False):
+    def __init__(self, db, folder, reader, adapt=False, same_retries=0):
+        if (adapt and same_retries) or not 0 <= same_retries <= 99:
+            raise ValueError("重试模式互斥，原阵容重试次数应为 1 至 99 次")
+        self.same_retries = same_retries
         self.db, self.folder, self.reader, self.adapt = db, folder, reader, adapt
         self.normal_db = db
         self.hard = False
@@ -104,6 +107,10 @@ class Campaign:
         self.target = None
         self.tried = defaultdict(list)
         self.chapter_used = set()
+
+    @property
+    def retry_enabled(self):
+        return self.adapt or self.same_retries > 0
 
     @property
     def mode(self):
@@ -121,7 +128,7 @@ class Campaign:
         self.chapter_used.clear()
 
     def confirm_retry(self, frame, screen):
-        if not self.adapt:
+        if not self.retry_enabled:
             return
         row = screen.retry_row()
         if not row:
@@ -171,12 +178,12 @@ class Campaign:
             return self.recommend()
 
     def begin(self, index, team):
-        if self.adapt and not self.stage:
+        if self.retry_enabled and not self.stage:
             raise InterruptedError("未核对场次，取消出战")
         if self.target and (
             self.stage != self.target[0] or set(team) != set(self.target[1])
         ):
-            raise InterruptedError("换阵未核实，取消出战")
+            raise InterruptedError("原阵容不符，取消出战" if self.same_retries else "换阵未核实，取消出战")
         self.target = None
         self.active = (index, self.stage, team)
 
@@ -187,6 +194,8 @@ class Campaign:
         self.db.record(self.folder.name, index, stage, team, won, evidence)
         self.active = None
         if won:
+            if self.same_retries:
+                self.tried.pop(stage, None)
             self.stage = None
             if stage and continue_stage:
                 base, number = stage.rsplit("-", 1)
@@ -198,8 +207,14 @@ class Campaign:
                 self.stage = None
 
     def recommend(self):
-        if not self.adapt or not self.stage or not self.tried[self.stage]:
+        if not self.retry_enabled or not self.stage or not self.tried[self.stage]:
             return None
+        if self.same_retries:
+            failures = self.tried[self.stage]
+            if len(failures) > self.same_retries:
+                return None
+            self.target = (self.stage, failures[0])
+            return f"{self.stage} · 原阵容重试 {len(failures)}/{self.same_retries}"
         choice = next(self.db.choices(self.stage, self.tried[self.stage]), None)
         if not choice and self.stage not in self.chapter_used:
             choice = self.db.chapter_choice(self.stage, self.tried[self.stage])

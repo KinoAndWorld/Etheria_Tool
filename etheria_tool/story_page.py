@@ -7,7 +7,7 @@ import sys
 
 from PySide6.QtCore import QProcess, QSettings, QTimer, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QPlainTextEdit, QSpinBox, QWidget
 
 from .automation.story import READY
 from .gui_views import button, label, layout_for, panel
@@ -51,10 +51,6 @@ class StoryPage(QWidget):
         bar.addWidget(label("主线 · 普通 / 困难", size=19, bold=True))
         bar.addStretch()
         bar.addWidget(button("关卡阵容",self.formations,glyph="document"))
-        self.adapt=QCheckBox("战败后按推荐换阵重试")
-        self.adapt.setChecked(self.settings.value("story/adapt",True,type=bool))
-        self.adapt.toggled.connect(lambda v:self.settings.setValue("story/adapt",v))
-        bar.addWidget(self.adapt)
         self.start = button("开始推图", lambda: self.launch("run"), role="primary", glyph="play")
         self.cancel = button("停止", self.request_stop, role="stop", glyph="stop")
         bar.addWidget(self.start)
@@ -71,6 +67,27 @@ class StoryPage(QWidget):
         self.item.toggled.connect(lambda v: self.settings.setValue("story/refillRepeat", v))
         options.addWidget(self.item)
         options.addStretch()
+        retries = QHBoxLayout()
+        config.addLayout(retries)
+        self.adapt = QCheckBox("战败后按推荐换阵重试")
+        self.same = QCheckBox("战败后原阵容重试")
+        self.retry_count = QSpinBox()
+        self.retry_count.setRange(1, 99)
+        self.retry_count.setSuffix(" 次")
+        self.retry_count.setAccessibleName("每场原阵容重试次数")
+        self.retry_count.setToolTip("每场单独计数，不含首次出战。用完次数后停在战败页。")
+        self.retry_count.setValue(self.settings.value("story/retryCount", 3, type=int))
+        # Preserve explicit choices from older versions that only stored "adapt".
+        self.same.setChecked(self.settings.value("story/same", not self.settings.contains("story/adapt"), type=bool))
+        self.adapt.setChecked(not self.same.isChecked() and self.settings.value("story/adapt", False, type=bool))
+        self.adapt.toggled.connect(lambda on: self.retry_changed(self.same, on))
+        self.same.toggled.connect(lambda on: self.retry_changed(self.adapt, on))
+        self.retry_count.valueChanged.connect(lambda n: self.settings.setValue("story/retryCount", n))
+        retries.addWidget(self.adapt)
+        retries.addSpacing(18)
+        retries.addWidget(self.same)
+        retries.addWidget(self.retry_count)
+        retries.addStretch()
         self.guidance = label(tone="muted", wrap=True)
         config.addWidget(self.guidance)
         self.status = label("可从大厅、普通或困难章节页、当前新关卡开始。" if READY else "主线识别资源不完整，已关闭自动点击。",
@@ -121,13 +138,21 @@ class StoryPage(QWidget):
             "请先开启自动战斗。窗口可以被遮挡，请勿最小化。后台点击失败会停止，不切换到前台。F8 停止。"
             if background else "使用现有满编队伍，自动跳过剧情。请先开启游戏内自动战斗，保持前台。按 F8 停止助手。")
 
+    def retry_changed(self, other, checked):
+        if checked:
+            other.setChecked(False)
+        self.settings.setValue("story/adapt", self.adapt.isChecked())
+        self.settings.setValue("story/same", self.same.isChecked())
+        self.retry_count.setEnabled(self.same.isChecked() and not self.busy)
+
     def set_busy(self, busy):
         self.busy = busy
         self.start.setEnabled(READY and not busy)
         self.start.setVisible(not busy)
         self.cancel.setVisible(busy)
         self.cancel.setEnabled(busy)
-        for widget in (self.review, self.preview, self.item, self.background, self.navigate, self.adapt):
+        self.retry_count.setEnabled(self.same.isChecked() and not busy)
+        for widget in (self.review, self.preview, self.item, self.background, self.navigate, self.adapt, self.same):
             widget.setEnabled(not busy)
 
     def open_folder(self):
@@ -158,6 +183,8 @@ class StoryPage(QWidget):
             args.append("--allow-item")
         if mode == "run" and self.adapt.isChecked():
             args.append("--adapt")
+        elif mode == "run" and self.same.isChecked():
+            args.extend(["--same-retries", str(self.retry_count.value())])
         self.set_busy(True)
         self.watchdog.start()
         self.image.setText("正在检查…")
