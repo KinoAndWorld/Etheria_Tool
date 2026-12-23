@@ -1,0 +1,7 @@
+rapidocr==3.10.1
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+Pillow>=9.5,<13
+pywin32>=306
+PySide6-Essentials==6.10.2
+maafw==6.0.0
