@@ -188,7 +188,7 @@ class LiveDevice:
             raise InterruptedError("悬停位置超出游戏窗口")
         self._send_mouse(c.WM_MOUSEMOVE, 0, x | (y << 16))
 
-    def scroll_cards(self, frame, direction):
+    def scroll_cards(self, frame, direction, *, map_lane=False):
         """Use the game window's wheel, without holding a hero card down."""
         import win32con as c
         self.guard()
@@ -197,7 +197,7 @@ class LiveDevice:
             raise RuntimeError("角色栏滚动参数无效")
         h, width = frame.shape[:2]
         x = round((width // 2 - 100) * self.bounds[2] / width)
-        y = round(594 * self.bounds[3] / h)
+        y = round(self.bounds[3]/2) if map_lane else round(594 * self.bounds[3] / h)
         sx, sy = w.gui.ClientToScreen(w.hwnd, (x, y))
         location = (sx & 65535) | ((sy & 65535) << 16)
         bg = w.gui.GetForegroundWindow() != w.hwnd
@@ -208,7 +208,7 @@ class LiveDevice:
             sleep(.12)
             # Five ticks moved less than one card on the PC client. Keep
             # several cards overlapping between consecutive captures.
-            for _ in range(22):
+            for _ in range(24 if map_lane else 22):
                 self.guard()
                 if bg and w.gui.GetForegroundWindow() == w.hwnd:
                     raise InterruptedError("游戏切至前台，停止滚动")
@@ -276,6 +276,10 @@ class LiveDevice:
         sleep(.18)
         self.guard()
         check_focus()
+        if map_card:
+            # Queue both button events together. A synchronous round trip
+            # between them can let UE sample cursor movement as a map drag.
+            send = self._post
         try:
             send(win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, location)
             # A scrollable map can interpret cursor motion during a long hold

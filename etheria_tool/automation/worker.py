@@ -259,6 +259,8 @@ class Run:
         used_item = False
         pending = None
         map_sample = None
+        map_step = next(s for s in STEPS if s.name == MAP)
+        edge_x, edge_frames, edge_drags = None, 0, 0
         while True:
             self.frame = device.read()
             screen = Screen(matcher, self.frame)
@@ -271,6 +273,33 @@ class Run:
                 if not stable_map_card(map_sample, screen.map_label()):
                     flow.last = None
             result = screen.intent(flow, monotonic())
+            if result and result[0].name != MAP:
+                edge_drags = 0
+            edge = None
+            if (not result and not flow.last and edge_drags < 2
+                    and flow.state in (START, MAP, REWARD, WIN_RETURN, CHAPTER, SKIP)):
+                edge = screen.clipped_node(map_step)
+            edge_frames = edge_frames+1 if edge is not None and edge_x is not None and abs(edge-edge_x) <= 3 else 1
+            edge_x = edge
+            if edge is not None and edge_frames >= 3:
+                edge_drags += 1
+                save(self.folder / f"edge-{flow.actions:03}-{edge_drags}.jpg", self.frame)
+                left_edge = edge < 0
+                side = "左" if left_edge else "右"
+                if background:
+                    device.scroll_cards(self.frame, 1 if left_edge else -1, map_lane=True)
+                    method = "窗口滚轮"
+                else:
+                    start, end = (260,700) if left_edge else (960,520)
+                    device.drag_row(self.frame,screen.original((start,425)),screen.original((end,425)))
+                    method = "拖动空白区"
+                self.report(f"地图{side}侧关卡被截断，{method}重新查找 NEW · {edge_drags}/2")
+                edge_frames = 0
+                if pending and pending.step.name == MAP:
+                    pending.matches = 0
+                    pending.scrolled = True
+                sleep(.9)
+                continue
             if flow.last and flow.last[0].name == MAP:
                 map_sample = screen.map_label()
                 if campaign and flow.state in (WIN_RETURN, WIN, REWARD, SKIP):

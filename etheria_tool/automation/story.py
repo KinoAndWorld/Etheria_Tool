@@ -51,7 +51,6 @@ F_KEYS = {
     FIGHT: mark("hotkey_f", 956, 559, 230, 83, .77),
 }
 ALTERNATIVES = {
-    "lobby.png": (mark("lobby_caption", 900, 534, 266, 84, .78), (0, 0)),
     "go.png": (mark("arrow", 980, 476, 90, 78, .78), (-55, 0)),
     "enemy.png": (mark("cost", 915, 450, 90, 68, .77), (0, 0)),
     "prize.png": (mark("gift", 210, 256, 127, 112, .76), (0, 0)),
@@ -68,10 +67,11 @@ SIDE_CARD = mark("side_chapter", 957, 251, 226, 101, .77)
 CHAPTER_MARKS = (mark("tab", 119, 634, 219, 82), mark("mode", 6, 80, 222, 140))
 MAP_BADGE = mark("node", 0, 255, 1280, 200, .72)
 FINAL_BOSS = mark("boss_cleared", 292, 286, 332, 135, .84)
+# Shape detectors handled by Screen, without Maa image templates.
+LOBBY_CARD = Anchor("layout:story-card", (855, 452, 425, 163))
+LOBBY_BAR = Anchor("layout:menu-row", (390, 605, 890, 104))
 STEPS = (
-    Step(LOBBY, mark("lobby", 900, 534, 266, 84, .68),
-         (mark("normal", 900, 460, 245, 110, .69), mark("challenge", 890, 598, 262, 100, .75)),
-         (START, CHAPTER_DONE), offset=(58, -25)),
+    Step(LOBBY, LOBBY_CARD, (LOBBY_BAR,), (START, CHAPTER_DONE, REWARD)),
     Step(CHAPTER_DONE, mark("chapter_continue", 530, 614, 220, 83, .78),
          (mark("chapter_done", 550, 265, 180, 100, .82),),
          (START, WIN, WIN_RETURN, REWARD, SKIP, MAP, FIGHT), offset=(0,-76), timeout=60),
@@ -109,7 +109,7 @@ STEPS = (
          offset=(0,-76)),
 )
 
-ASSETS = {a.file for step in STEPS for a in (step.target, *step.guards)}
+ASSETS = {a.file for step in STEPS for a in (step.target, *step.guards) if a.file.endswith(".png")}
 ASSETS.update(a.file for a,_ in ALTERNATIVES.values())
 ASSETS.update(a.file for a in (DIAMONDS, DIAMOND_CHECKED, FOUR, BOSS, FIRST_REWARD))
 ASSETS.update(a.file for a in F_KEYS.values())

@@ -13,11 +13,123 @@ from etheria_tool.automation.flow import Flow
 from etheria_tool.automation.maa_backend import Matcher
 from etheria_tool.automation.story import (
     BUNDLE, CHAPTER, DETAIL, FIGHT, MAP, POTION, READY, REFILL, REWARD, SKIP,
-    START, STEPS, WIN, WIN_RETURN, BACK, CHAPTER_DONE, SLIDE,
+    START, STEPS, WIN, WIN_RETURN, BACK, CHAPTER_DONE, SLIDE, LOBBY, LOBBY_CARD,
 )
 from etheria_tool.automation.story_screen import Screen
 from etheria_tool.automation.worker import Run, PendingClick
 from etheria_tool.automation.ending import EndCheck
+
+
+class HoverNodeTests(TestCase):
+    def test_map_edge_evidence_allows_scrolling_only(self):
+        step = next(s for s in STEPS if s.name == MAP)
+        matcher = Mock()
+        matcher.locate.side_effect = lambda _, anchor: (20, 30) if anchor in step.guards else None
+        for left in (True, False):
+            frame = np.full((720, 1280, 3), 220, np.uint8)
+            frame[:16] = frame[-16:] = 0
+            for x in ((250, 630, 1010) if left else (130, 510, 890, 1270)):
+                frame[336:384, x:x+130] = 30
+            self.assertIsNone(Screen(matcher, frame).clipped_node(step))
+            if left:
+                frame[320:335, :18] = (0, 220, 235)
+            else:
+                for x in (130, 510, 890):
+                    frame[355:365, x+108:x+118] = (220, 220, 60)
+            screen = Screen(matcher, frame)
+            self.assertEqual(screen.clipped_node(step) < 0, left)
+            self.assertIsNone(screen.map_point(step))
+
+    def test_clipping_on_both_sides_without_clicking_a_locked_card(self):
+        matcher = Matcher(BUNDLE)
+        step = next(s for s in STEPS if s.name == MAP)
+        for run, left in (("111218-992778",False), ("111400-642233",True)):
+            path = Path(f"automation-runs/20261223-{run}/last.jpg")
+            if not path.exists():
+                self.skipTest("需要地图边缘截图")
+            screen = Screen(matcher,cv2.imread(str(path)))
+            self.assertIsNone(screen.map_point(step))
+            self.assertEqual(screen.clipped_node(step) < 0, left)
+
+    def test_clipped_right_node_scrolls_then_requires_new(self):
+        folder = Path("automation-runs/20261223-110948-135478")
+        if not (folder/"last.jpg").exists():
+            self.skipTest("需要右侧截断的地图截图")
+        edge = cv2.imread(str(folder/"last.jpg"))
+        visible = cv2.imread(str(folder/"step-001.jpg"))
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()), \
+             patch("etheria_tool.game_window.Window"), patch("etheria_tool.game_window.enable_dpi"), \
+             patch("etheria_tool.automation.maa_backend.LiveDevice") as live, \
+             patch("etheria_tool.automation.maa_backend.Matcher", return_value=Matcher(BUNDLE)), \
+             patch("etheria_tool.automation.worker.sleep"):
+            device = live.return_value
+            device.read.side_effect = [edge]*3 + [visible]*2 + [InterruptedError("stop")]
+            with self.assertRaisesRegex(InterruptedError,"stop"):
+                Run(Path(directory)).live(False, navigate=True, background=True)
+            device.scroll_cards.assert_called_once_with(edge, -1, map_lane=True)
+            device.drag_row.assert_not_called()
+            device.confirmed_click.assert_called_once()
+            self.assertIs(device.confirmed_click.call_args.args[0],visible)
+
+    def test_hover_badge_requires_card_and_unique_match(self):
+        icon = cv2.imdecode(np.frombuffer((BUNDLE/"image/node.png").read_bytes(), np.uint8), 1)
+        icon = cv2.resize(icon, None, fx=1.2, fy=1.2)
+        frame = np.full((720,1280,3), 210, np.uint8)
+        frame[:16] = frame[-16:] = 0
+        h, w = icon.shape[:2]
+        frame[320:320+h,720:720+w] = icon
+        self.assertIsNone(Screen(None,frame)._hover_node())
+        frame[338:380,590:735] = 30
+        self.assertIsNotNone(Screen(None,frame)._hover_node())
+        frame[:,200:400] = frame[:,570:770]
+        self.assertIsNone(Screen(None,frame)._hover_node())
+
+    def test_reacquire_after_scroll_and_hover(self):
+        folder = Path("automation-runs/20261223-104532-538184")
+        paths = [folder / f"{name}.jpg" for name in ("step-039","retry-039-1","last")]
+        if not all(path.is_file() for path in paths):
+            self.skipTest("需要地图横移和悬停截图")
+        matcher = Matcher(BUNDLE)
+        first, moved, hover = [Screen(matcher, cv2.imread(str(p))) for p in paths]
+        step = next(s for s in STEPS if s.name == MAP)
+        click = PendingClick(step, first.map_point(step), 0, first.map_label())
+        for screen, t, (lo, hi) in ((moved, 3, (1050,1180)), (hover, 7, (615,770))):
+            self.assertIsNone(click.retry(screen,t-2))
+            self.assertIsNone(click.retry(screen,t-1))
+            x,y = click.retry(screen,t)
+            self.assertTrue(lo < x < hi and 332 < y < 388)
+
+
+class LobbyLayoutTests(TestCase):
+    @staticmethod
+    def frame(color):
+        image = np.zeros((720, 1280, 3), np.uint8)
+        for x in range(490, 1100, 75):
+            cv2.rectangle(image, (x, 628), (x+38, 666), (220,)*3, -1)
+        cv2.rectangle(image, (1011, 516), (1201, 588), (180,)*3, 2)
+        image[519:586, 1014:1199] = color
+        return image
+
+    def test_after_reward_ignores_chapter_art_and_text(self):
+        flow = Flow(STEPS)
+        flow.state = REWARD
+        matcher = Mock()
+        matcher.locate.return_value = None
+        for t, color in enumerate(((18, 44, 80), (255, 255, 255)), 1):
+            result = Screen(matcher, self.frame(color)).intent(flow, t)
+            if t == 1:
+                self.assertIsNone(result)
+        step, point, _ = result
+        self.assertEqual(step.name, LOBBY)
+        self.assertEqual(point, (1106, 552))
+
+    def test_reject_missing_card_menu_or_dim_overlay(self):
+        card_only = self.frame(20)
+        card_only[610:] = 0
+        menu_only = self.frame(20)
+        menu_only[:610] = 0
+        for frame in (card_only, menu_only, self.frame(20)//2):
+            self.assertIsNone(Screen(None, frame).locate(LOBBY_CARD))
 
 
 VIDEO = Path(".local-archive/videos/主线.mp4")
